@@ -1,20 +1,23 @@
 /// Repro for a Nav SDK 10.14.0 regression:
 ///
-///   When guidance starts from a location that is NOT on the route's starting
-///   point (e.g. a parking lot ~30m off any road segment), the road-snapped
-///   location provider keeps emitting the SAME snapped coordinate (route
-///   start) while the raw simulated location visibly walks away from it. On
-///   10.10.0 the arrow tracked the raw location and a dotted lead-in line
-///   was drawn from real location to route start.
+///   Trip starts while the user is inside a parking lot whose exit is >30m
+///   from the nearest road segment used by the route. The user drives AROUND
+///   the parking lot (never yet reaching the road). On 10.14.0 the arrow on
+///   the map is rendered snapped to the route's start point and stays there
+///   — it doesn't reflect the actual GPS position — until the user physically
+///   reaches the route start. On 10.10.0 the arrow tracked the raw location
+///   and a dotted lead-in line was drawn from real position to route start.
 ///
 /// How to read the console output (filter by `[GNAV-REPRO]`):
-///   - `simLocation`   : the raw location we push into the simulator
+///   - `simLocation`   : the raw location we push into the simulator (car
+///                       looping inside the parking lot, ~10m radius)
 ///   - `RoadSnapped`   : what `GMSRoadSnappedLocationProvider` emits
 ///   - `navState`      : `GMSNavigationNavInfo.navState` at each nav-info tick
 ///
-/// Expected: `RoadSnapped` follows `simLocation` (or navState → .rerouting
-/// while off-route). Actual on 10.14.0: `RoadSnapped` stays pinned to route
-/// start; navState stays `.enroute`.
+/// Expected: `RoadSnapped` follows the parking-lot loop closely, and navState
+/// eventually flips to `.rerouting` because the user is not on the route.
+/// Actual on 10.14.0: `RoadSnapped` stays pinned to route start; navState
+/// stays `.enroute`.
 
 import CoreLocation
 import GoogleNavigation
@@ -23,24 +26,35 @@ import UIKit
 class OffRouteReproViewController: UIViewController {
 
   private enum Repro {
-    // "Parking lot" spot — ~40m off the nearest road used by the route.
-    // Adjust to your own reproducible parking lot if needed.
-    static let parkingLotStart = CLLocationCoordinate2D(latitude: 40.741100, longitude: -74.005400)
+    // Parking lot next to Infinum Varaždin (Međimurska ulica 28, 42000 Varaždin).
+    // Exit is >30m from the nearest routable road segment.
+    static let parkingLotCenter = CLLocationCoordinate2D(
+      latitude: 46.31402721052344, longitude: 16.35265370011188)
 
-    // Destination — anywhere far enough that the router picks a normal road route.
-    static let destination = CLLocationCoordinate2D(latitude: 40.758896, longitude: -73.985130)
+    // Destination — Varaždin city centre, ~1km away. Any nearby destination works;
+    // the bug is about the start position being off-road, not the destination.
+    static let destination = CLLocationCoordinate2D(latitude: 46.3053, longitude: 16.3383)
 
-    // ~1 step every 2s, ~7m per step, heading roughly east toward a real road.
-    static let stepInterval: TimeInterval = 2.0
-    static let stepLatDelta: CLLocationDegrees = 0.00002
-    static let stepLonDelta: CLLocationDegrees = 0.00006
-    static let stepCount: Int = 30
+    // Car loops around inside the parking lot. Never reaches the road.
+    static let stepInterval: TimeInterval = 1.0
+    static let stepCount: Int = 60  // 60s of driving around inside the lot
+    static let radiusMeters: Double = 10  // ~10m loop radius
+    static let stepsPerLap: Int = 12  // full lap every 12 steps
   }
 
   private lazy var mapView: GMSMapView = {
-    let m = GMSMapView()
+    // Fixed camera centred on the parking lot at zoom 18 so both the lot AND
+    // the road exit are visible in one frame — needed to see whether the
+    // dotted lead-in line is drawn.
+    let camera = GMSCameraPosition(target: Repro.parkingLotCenter, zoom: 18)
+    let m = GMSMapView(
+      options: {
+        let opts = GMSMapViewOptions()
+        opts.camera = camera
+        return opts
+      }())
     m.isNavigationEnabled = true
-    m.cameraMode = .following
+    m.cameraMode = .free
     m.translatesAutoresizingMaskIntoConstraints = false
     return m
   }()
@@ -57,7 +71,7 @@ class OffRouteReproViewController: UIViewController {
   }()
 
   private var stepTimer: Timer?
-  private var currentSimLocation = Repro.parkingLotStart
+  private var currentSimLocation = Repro.parkingLotCenter
   private var stepIndex = 0
 
   override func viewDidLoad() {
@@ -82,22 +96,25 @@ class OffRouteReproViewController: UIViewController {
     mapView.roadSnappedLocationProvider?.add(self)
     mapView.roadSnappedLocationProvider?.startUpdatingLocation()
 
-    // Push initial off-route position.
-    log("simLocation seed = \(Repro.parkingLotStart.latitude), \(Repro.parkingLotStart.longitude)")
-    mapView.locationSimulator?.simulateLocation(at: Repro.parkingLotStart)
+    // Seed the simulator inside the parking lot BEFORE requesting the route,
+    // so the router plans FROM here.
+    log(
+      "simLocation seed (parking lot centre) = \(Repro.parkingLotCenter.latitude), \(Repro.parkingLotCenter.longitude)"
+    )
+    mapView.locationSimulator?.simulateLocation(at: Repro.parkingLotCenter)
 
     // Set destination and start guidance.
     let waypoint = GMSNavigationWaypoint(location: Repro.destination, title: "Repro Destination")!
     mapView.navigator?.setDestinations([waypoint]) { [weak self] status in
       guard let self else { return }
-      self.log("setDestinations status = \(status.rawValue)")
+      self.log("setDestinations status = \(status)")
       guard status == .OK else {
-        self.statusLabel.text = "setDestinations failed: \(status.rawValue)"
+        self.statusLabel.text = "setDestinations failed: \(status)"
         return
       }
       self.mapView.navigator?.isGuidanceActive = true
       self.statusLabel.text =
-        "Guidance active. Walking simulated location off-route for \(Repro.stepCount) steps.\nWatch `[GNAV-REPRO]` in console."
+        "Guidance active. Driving in a ~\(Int(Repro.radiusMeters))m loop inside the parking lot for \(Repro.stepCount) steps.\nWatch `[GNAV-REPRO]` in console."
       self.startWalkingSimulatedLocation()
     }
   }
@@ -119,19 +136,31 @@ class OffRouteReproViewController: UIViewController {
       guard let self else { return }
       if self.stepIndex >= Repro.stepCount {
         timer.invalidate()
-        self.log("walk finished after \(self.stepIndex) steps")
+        self.log("loop finished after \(self.stepIndex) steps — user never left the parking lot")
         return
       }
       self.stepIndex += 1
-      self.currentSimLocation = CLLocationCoordinate2D(
-        latitude: self.currentSimLocation.latitude + Repro.stepLatDelta,
-        longitude: self.currentSimLocation.longitude + Repro.stepLonDelta
-      )
+      self.currentSimLocation = self.loopCoordinate(forStep: self.stepIndex)
       self.log(
         "step \(self.stepIndex) simLocation = \(self.currentSimLocation.latitude), \(self.currentSimLocation.longitude)"
       )
       self.mapView.locationSimulator?.simulateLocation(at: self.currentSimLocation)
     }
+  }
+
+  /// Circle around the parking-lot centre at ~`radiusMeters` — every
+  /// `stepsPerLap` steps completes one full lap. Ensures the sim location
+  /// keeps changing but never leaves the lot.
+  private func loopCoordinate(forStep step: Int) -> CLLocationCoordinate2D {
+    let angle = Double(step) * (2.0 * .pi / Double(Repro.stepsPerLap))
+    let metersPerDegLat = 111_000.0
+    let metersPerDegLon = 111_000.0 * cos(Repro.parkingLotCenter.latitude * .pi / 180.0)
+    let latOffset = sin(angle) * (Repro.radiusMeters / metersPerDegLat)
+    let lonOffset = cos(angle) * (Repro.radiusMeters / metersPerDegLon)
+    return CLLocationCoordinate2D(
+      latitude: Repro.parkingLotCenter.latitude + latOffset,
+      longitude: Repro.parkingLotCenter.longitude + lonOffset
+    )
   }
 
   private func log(_ message: String) {
