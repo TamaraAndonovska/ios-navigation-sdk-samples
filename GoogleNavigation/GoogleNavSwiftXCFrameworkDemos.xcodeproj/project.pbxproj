@@ -209,6 +209,7 @@
 			mainGroup = 1BF4C93FD285F583BD375BD4;
 			packageReferences = (
 				681102D12F774402009813F4 /* XCRemoteSwiftPackageReference "ios-navigation-sdk" */,
+				A1B2C3D4E5F6789012345603 /* XCRemoteSwiftPackageReference "ios-maps-sdk" */,
 			);
 			productRefGroup = 77AB0A863C92B414E22C212E /* Products */;
 			projectDirPath = "";
@@ -320,6 +321,14 @@
 		681102D12F774402009813F4 /* XCRemoteSwiftPackageReference "ios-navigation-sdk" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/googlemaps/ios-navigation-sdk";
+			requirement = {
+				kind = exactVersion;
+				version = 10.14.0;
+			};
+		};
+		A1B2C3D4E5F6789012345603 /* XCRemoteSwiftPackageReference "ios-maps-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/googlemaps/ios-maps-sdk";
 			requirement = {
 				kind = exactVersion;
 				version = 10.14.0;
