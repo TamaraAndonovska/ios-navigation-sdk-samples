@@ -45,6 +45,7 @@ enum Samples {
   static func allSamples() -> [Section] {
     let navigationSamples = [
       Sample(viewControllerClass: BasicNavigationViewController.self, title: "Basic Navigation"),
+      Sample(viewControllerClass: OffRouteReproViewController.self, title: "Off-Route Arrow Repro"),
       Sample(viewControllerClass: RoutingOptionsViewController.self, title: "Routing Options"),
       Sample(viewControllerClass: SideOfRoadViewController.self, title: "SideOfRoad"),
       Sample(viewControllerClass: StopoverViewController.self, title: "Stopover"),
