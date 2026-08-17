@@ -19,6 +19,7 @@
 /// Actual on 10.14.0: `RoadSnapped` stays pinned to route start; navState
 /// stays `.enroute`.
 
+import CarPlay
 import CoreLocation
 import GoogleNavigation
 import UIKit
@@ -46,7 +47,7 @@ class OffRouteReproViewController: UIViewController {
     // Fixed camera centred on the parking lot at zoom 18 so both the lot AND
     // the road exit are visible in one frame — needed to see whether the
     // dotted lead-in line is drawn.
-    let camera = GMSCameraPosition(target: Repro.parkingLotCenter, zoom: 18)
+    let camera = GMSCameraPosition(target: Repro.parkingLotCenter, zoom: 17)
     let m = GMSMapView(
       options: {
         let opts = GMSMapViewOptions()
@@ -56,6 +57,11 @@ class OffRouteReproViewController: UIViewController {
     m.isNavigationEnabled = true
     m.cameraMode = .free
     m.translatesAutoresizingMaskIntoConstraints = false
+
+    // Hide Nav SDK's own turn header + ETA/back footer so the map area
+    // (where the arrow + dotted lead-in line render) is unobstructed on CarPlay.
+    m.settings.isNavigationHeaderEnabled = false
+    m.settings.isNavigationFooterEnabled = false
     return m
   }()
 
@@ -67,12 +73,17 @@ class OffRouteReproViewController: UIViewController {
     l.font = .systemFont(ofSize: 12)
     l.text = "Setting destination…"
     l.translatesAutoresizingMaskIntoConstraints = false
+    // Hidden on CarPlay so it doesn't overlap CPMapTemplate's turn / ETA cards.
+    l.isHidden =
+      ProcessInfo.processInfo.arguments.contains("-CPTemplateApplicationScene")
+      || UIApplication.shared.connectedScenes.contains(where: { $0 is CPTemplateApplicationScene })
     return l
   }()
 
   private var stepTimer: Timer?
   private var currentSimLocation = Repro.parkingLotCenter
   private var stepIndex = 0
+  private var hasStartedRepro = false
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -90,6 +101,20 @@ class OffRouteReproViewController: UIViewController {
       statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       statusLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 60),
     ])
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    // On CarPlay, mapView.navigator / locationSimulator aren't wired up until the
+    // view is attached to the CPWindow — viewDidLoad is too early. Guard so this
+    // fires exactly once.
+    guard !hasStartedRepro else { return }
+    hasStartedRepro = true
+    startRepro()
+  }
+
+  private func startRepro() {
+    log("startRepro — navigator=\(mapView.navigator != nil ? "ready" : "nil")")
 
     // Attach listeners BEFORE guidance starts so we catch the first ticks.
     mapView.navigator?.add(self)

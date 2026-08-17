@@ -12,6 +12,7 @@
 /// permissions and limitations under the License.
 
 import CarPlay
+import GoogleNavigation
 import UIKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -52,9 +53,21 @@ extension SceneDelegate: CPTemplateApplicationSceneDelegate, CPInterfaceControll
   ) {
     carPlayInterfaceController = interfaceController
     carPlayInterfaceController?.delegate = self
-    let applicationSceneController =
-      CarPlayApplicationSceneInformationController.makeInformationTemplate(window: window)
-    carPlayInterfaceController?.setRootTemplate(applicationSceneController, animated: false)
+
+    // CarPlay's nav-map role requires a root template; CPMapTemplate is the
+    // standard host for a GMSMapView-backed CarPlay scene.
+    let mapTemplate = CPMapTemplate()
+    carPlayInterfaceController?.setRootTemplate(mapTemplate, animated: false)
+
+    // GMSMapView.navigator stays nil until T&C is accepted. On direct CarPlay
+    // launch (phone UI not touched) we must present + wait for acceptance
+    // BEFORE hosting the repro VC.
+    GMSNavigationServices.showTermsAndConditionsDialogIfNeeded(
+      withCompanyName: "Nav Demo Company"
+    ) { [weak window] termsAccepted in
+      guard termsAccepted, let window else { return }
+      window.rootViewController = OffRouteReproViewController()
+    }
   }
 
 }
